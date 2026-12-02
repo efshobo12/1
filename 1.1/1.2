@@ -1,0 +1,186 @@
+import warnings
+import numpy as np
+import matplotlib
+import matplotlib.pyplot as plt
+from sklearn.datasets import load_digits
+from sklearn.model_selection import train_test_split
+from sklearn.neural_network import MLPClassifier
+from sklearn.metrics import accuracy_score
+from sklearn.exceptions import ConvergenceWarning
+import os
+import os, time
+from sklearn.datasets import load_digits
+from sklearn.decomposition import PCA, KernelPCA
+from sklearn.manifold import Isomap, LocallyLinearEmbedding, TSNE
+os.makedirs("outputs", exist_ok=True)
+
+# %%
+# ---------------------------------------------------------------------------
+# 1. Load data
+# ---------------------------------------------------------------------------
+digits = load_digits()
+data, target = digits.data, digits.target
+data = data / 16.0   # IMPORTANT: scale pixels from 0-16 to 0-1, otherwise SGD diverges (~10% accuracy)
+print("Samples:", data.shape[0], "| Features per sample:", data.shape[1])
+print("Classes:", np.unique(target))
+
+# Show a few digits
+fig, axes = plt.subplots(2, 5, figsize=(8, 4))
+for ax, img, lab in zip(axes.ravel(), digits.images, target):
+    ax.imshow(img, cmap=plt.cm.gray_r, interpolation="nearest")
+    ax.set_title(f"Label {lab}")
+    ax.axis("off")
+plt.tight_layout()
+plt.savefig("outputs/part1_1_sample_digits.png", dpi=120)
+plt.show()
+
+# %%
+# ---------------------------------------------------------------------------
+# 2. Single train/test split and one MLP run (verbose training log)
+# ---------------------------------------------------------------------------
+X_train, X_test, y_train, y_test = train_test_split(
+    data, target, test_size=0.2, random_state=42
+)
+
+mlp = MLPClassifier(
+    hidden_layer_sizes=(6,),   # one hidden layer with 6 neurons
+    max_iter=300,              # max training epochs
+    alpha=1e-4,                # L2 regularisation strength
+    solver="sgd",              # stochastic gradient descent
+    verbose=False,             # set to 10 to print the loss every iteration
+    tol=1e-4,                  # stop when improvement < tol
+    random_state=1,            # reproducibility
+    learning_rate_init=0.1,    # initial step size
+)
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", ConvergenceWarning)
+    mlp.fit(X_train, y_train)
+
+print("\nSingle run")
+print("  Training set score: %.4f" % mlp.score(X_train, y_train))
+print("  Test set score    : %.4f" % mlp.score(X_test, y_test))
+
+plt.figure(figsize=(6, 4))
+plt.plot(mlp.loss_curve_)
+plt.xlabel("Iteration (epoch)")
+plt.ylabel("Loss")
+plt.title("MLP training loss")
+plt.tight_layout()
+plt.savefig("outputs/part1_1_loss_curve.png", dpi=120)
+plt.show()
+
+# %%
+# ---------------------------------------------------------------------------
+# 3. Run the classification 30 times (different random splits / initialisations)
+#    and report the average accuracy
+# ---------------------------------------------------------------------------
+N_RUNS = 30
+scores = []
+for run in range(N_RUNS):
+    Xtr, Xte, ytr, yte = train_test_split(data, target, test_size=0.2, random_state=run)
+    clf = MLPClassifier(
+        hidden_layer_sizes=(6,),
+        max_iter=300,
+        alpha=1e-4,
+        solver="sgd",
+        tol=1e-4,
+        random_state=run,
+        learning_rate_init=0.1,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        clf.fit(Xtr, ytr)
+    scores.append(accuracy_score(yte, clf.predict(Xte)))
+
+scores = np.array(scores)
+print("\n%d runs" % N_RUNS)
+print("  Individual accuracies:", np.round(scores, 3))
+print("  AVERAGE ACCURACY : %.4f (std %.4f)" % (scores.mean(), scores.std()))
+print("  Min / Max        : %.4f / %.4f" % (scores.min(), scores.max()))
+
+plt.figure(figsize=(7, 4))
+plt.plot(range(1, N_RUNS + 1), scores, marker="o")
+plt.axhline(scores.mean(), color="red", linestyle="--", label=f"mean = {scores.mean():.3f}")
+plt.xlabel("Run")
+plt.ylabel("Test accuracy")
+plt.title("MLPClassifier accuracy over 30 runs")
+plt.legend()
+plt.tight_layout()
+plt.savefig("outputs/part1_1_30_runs.png", dpi=120)
+plt.show()
+"""
+Run:      python part1_2_dimensionality_reduction.py
+"""
+import os, time
+import numpy as np
+import matplotlib
+import matplotlib.pyplot as plt
+from sklearn.datasets import load_digits
+from sklearn.decomposition import PCA, KernelPCA
+from sklearn.manifold import Isomap, LocallyLinearEmbedding, TSNE
+
+os.makedirs("outputs", exist_ok=True)
+
+# %% Load data
+digits = load_digits()
+X, y = digits.data, digits.target
+print("Input shape:", X.shape, "-> reducing 64 dimensions to 2")
+
+# %% Define the five methods
+METHODS = {
+    "PCA": PCA(n_components=2, random_state=0),
+    "Kernel PCA (RBF)": KernelPCA(n_components=2, kernel="rbf", gamma=0.001, random_state=0),
+    "Isomap": Isomap(n_neighbors=10, n_components=2),
+    "LLE": LocallyLinearEmbedding(n_neighbors=15, n_components=2, random_state=0),
+    "t-SNE": TSNE(n_components=2, perplexity=30, init="pca", learning_rate="auto", random_state=0),
+}
+
+# %% Fit every method (t-SNE is the slowest)
+cmap = plt.get_cmap("tab10")          # 10 distinct colours, one per digit
+results = {}
+for name, model in METHODS.items():
+    t0 = time.time()
+    results[name] = model.fit_transform(X)
+    print(f"{name:18s} done in {time.time() - t0:5.1f}s")
+
+
+# %% Plot: one figure per method
+def draw(ax, emb, title):
+    for d in range(10):
+        m = y == d
+        ax.scatter(emb[m, 0], emb[m, 1], s=10, color=cmap(d), label=str(d))
+    ax.set_title(title)
+    ax.set_xticks([])
+    ax.set_yticks([])
+
+
+# One figure per method
+for name, emb in results.items():
+    fig, ax = plt.subplots(figsize=(6, 5))
+    draw(ax, emb, name)
+    ax.legend(title="Digit", markerscale=2, bbox_to_anchor=(1.02, 1), loc="upper left")
+    plt.tight_layout()
+    fname = "outputs/part1_2_" + name.split()[0].lower().replace("-", "") + ".png"
+    plt.savefig(fname, dpi=120)
+    plt.show()
+
+# %% Combined comparison figure
+fig, axes = plt.subplots(2, 3, figsize=(15, 9))
+for ax, (name, emb) in zip(axes.ravel(), results.items()):
+    draw(ax, emb, name)
+axes.ravel()[-1].axis("off")
+handles, labels = axes.ravel()[0].get_legend_handles_labels()
+axes.ravel()[-1].legend(handles, labels, title="Digit", loc="center", ncol=2, markerscale=3)
+plt.suptitle("64-D digits projected to 2-D (colour = true digit)", fontsize=14)
+plt.tight_layout()
+plt.savefig("outputs/part1_2_all_methods.png", dpi=120)
+plt.show()
+
+# %% Silhouette scores
+# A simple, objective separation score to back up the visual discussion:
+# silhouette score of the true labels in the 2-D embedding (higher = cleaner clusters)
+from sklearn.metrics import silhouette_score
+print("\nSilhouette score of true digit labels in each 2-D embedding:")
+for name, emb in results.items():
+    print(f"  {name:18s} {silhouette_score(emb, y):6.3f}")
